@@ -4582,6 +4582,36 @@ open class FlexibleAdapter<T : IFlexible<*>>(
     }
 
     /**
+     * Restores a swiped item to its original state.
+     *
+     * [androidx.recyclerview.widget.ItemTouchHelper] treats a completed swipe as a dismissal:
+     * the item view is translated outside the RecyclerView and
+     * [androidx.recyclerview.widget.ItemTouchHelper.Callback.clearView] is not called. If
+     * [OnItemSwipeListener.onItemSwipe] does not remove the item, it must call this method,
+     * otherwise the item stays translated and the row looks blank.
+     *
+     * ```kotlin
+     * adapter.onItemSwipeListener = object : OnItemSwipeListener {
+     *     override fun onItemSwipe(adapter: FlexibleAdapter<*>, position: Int, direction: Int) {
+     *         doSomething(adapter.getItem(position))
+     *         adapter.resetSwipe(position)
+     *     }
+     * }
+     * ```
+     *
+     * @param position the adapter position of the swiped item
+     * @param animate  true to animate the item back, false to reset it immediately
+     * @return true if the item is currently displayed and was restored, false otherwise
+     */
+    fun resetSwipe(position: Int, animate: Boolean = true): Boolean {
+        if (position == RecyclerView.NO_POSITION || !recyclerViewHasInitialized()) return false
+        val viewHolder = mRecyclerView.findViewHolderForAdapterPosition(position) ?: return false
+        val callback = mItemTouchHelperCallback ?: return false
+        callback.resetSwipe(viewHolder, animate)
+        return true
+    }
+
+    /**
      * Moves the item placed at position `fromPosition` to the position
      * `toPosition`.
      * - Selection of moved element is preserved.

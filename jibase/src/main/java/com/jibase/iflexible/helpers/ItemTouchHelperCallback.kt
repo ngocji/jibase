@@ -112,6 +112,60 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
         return if (animationType == ItemTouchHelper.ANIMATION_TYPE_DRAG) DRAG_DURATION else SWIPE_DURATION
     }
 
+    override fun getSwipeThreshold(viewHolder: RecyclerView.ViewHolder): Float {
+        return SWIPE_THRESHOLD
+    }
+
+    override fun getMoveThreshold(viewHolder: RecyclerView.ViewHolder): Float {
+        return MOVE_THRESHOLD
+    }
+
+    /**
+     * Restores a swiped item to its original state: front view back to translation 0 and rear
+     * views hidden.
+     *
+     * A swipe past [getSwipeThreshold] is considered a dismissal by [ItemTouchHelper]: the item
+     * view is translated outside the RecyclerView and [ItemTouchHelper.Callback.clearView] is
+     * **not** called. Because of that, if [AdapterCallback.onItemSwiped] does not remove the item,
+     * it stays translated (the row looks blank) and the rear views remain visible.
+     *
+     * Call this method when you keep the item in the list, typically inside
+     * `OnItemSwipeListener.onItemSwipe`:
+     *
+     * ```kotlin
+     * override fun onItemSwipe(adapter: FlexibleAdapter<*>, position: Int, direction: Int) {
+     *     doSomething(adapter.getItem(position))
+     *     adapter.resetSwipe(position)
+     * }
+     * ```
+     *
+     * @param viewHolder the ViewHolder to restore
+     * @param animate true to animate the item back, false to reset it immediately
+     */
+    fun resetSwipe(viewHolder: RecyclerView.ViewHolder, animate: Boolean = true) {
+        val viewHolderCallback = viewHolder as? ViewHolderCallback ?: return
+        val frontView = viewHolderCallback.getFrontView()
+
+        if (animate) {
+            frontView.animate().cancel()
+            frontView.animate()
+                .translationX(0f)
+                .translationY(0f)
+                .setDuration(SWIPE_DURATION)
+                .withEndAction {
+                    viewHolder.itemView.alpha = ALPHA_FULL
+                    getDefaultUIUtil().clearView(frontView)
+                    setLayoutVisibility(viewHolderCallback, 0)
+                }
+                .start()
+        } else {
+            frontView.animate().cancel()
+            viewHolder.itemView.alpha = ALPHA_FULL
+            getDefaultUIUtil().clearView(frontView)
+            setLayoutVisibility(viewHolderCallback, 0)
+        }
+    }
+
     override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
         adapterCallBack.onActionStateChanged(viewHolder, actionState)
         // We only want the active item to change

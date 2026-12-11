@@ -745,6 +745,26 @@ Bật vuốt item. Default: `false`.
 #### `getItemTouchHelper(): ItemTouchHelper?`
 Lấy `ItemTouchHelper` đã khởi tạo. Trả về `null` nếu RV chưa attach.
 
+#### `resetSwipe(position: Int, animate: Boolean = true): Boolean`
+Đưa item đã swipe về trạng thái ban đầu (front view về vị trí cũ, ẩn rear views).
+
+`ItemTouchHelper` coi một cú swipe thành công là **dismiss**: item bị đẩy ra ngoài RecyclerView và
+`clearView` **không** được gọi. Vì vậy nếu `onItemSwipe` không remove item khỏi adapter, item sẽ
+bị kẹt ở trạng thái đã dịch và row trông trống. Gọi `resetSwipe` sau khi xử lý xong action:
+
+```kotlin
+adapter.onItemSwipeListener = object : OnItemSwipeListener {
+    override fun onItemSwipe(adapter: FlexibleAdapter<*>, position: Int, direction: Int) {
+        doSomething(adapter.getItem(position))
+        // Giữ item trong list -> reset về như ban đầu
+        adapter.resetSwipe(position)
+    }
+}
+```
+
+Trả về `true` nếu ViewHolder đang hiển thị và đã được reset. Nếu item đã bị remove hoặc đã bị
+recycle thì không cần reset — khi bind lại item sẽ sạch (translation đã được `clearView` khi detach).
+
 **ViewHolder cần setup:**
 
 ```kotlin
@@ -783,6 +803,8 @@ adapter.onItemMoveListener = object : OnItemMoveListener {
 adapter.onItemSwipeListener = object : OnItemSwipeListener {
     override fun onItemSwipe(position: Int, direction: Int) {
         // Xử lý sau khi vuốt
+        // Nếu KHÔNG remove item khỏi adapter thì phải reset, nếu không item bị kẹt (row trống):
+        // adapter.resetSwipe(position)
     }
     override fun onActionStateChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {}
 }
