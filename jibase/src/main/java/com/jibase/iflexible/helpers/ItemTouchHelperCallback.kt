@@ -11,6 +11,8 @@ import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.jibase.extensions.gone
 import com.jibase.extensions.visible
 import com.jibase.iflexible.utils.LayoutUtils
+import java.util.Collections
+import java.util.WeakHashMap
 
 open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
     ItemTouchHelper.Callback() {
@@ -26,6 +28,26 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
     var MOVE_THRESHOLD = 0.5f
     var swipeFlags = -1
 
+    /**
+     * ViewHolders restored by [resetSwipe].
+     *
+     * After a successful swipe [ItemTouchHelper] keeps the finished `RecoverAnimation` in its
+     * internal list (until the view is detached) and calls [onChildDraw] again on every draw with
+     * the off-screen translation. Without this set the reset animation would be overwritten and
+     * the item would jump back to the swiped state on the next frame.
+     */
+    private val resetSwipeHolders: MutableSet<RecyclerView.ViewHolder> =
+        Collections.newSetFromMap(WeakHashMap<RecyclerView.ViewHolder, Boolean>())
+
+    /** ItemTouchHelper attached by [FlexibleAdapter]; used by [resetSwipe] to drop its state. */
+    internal var itemTouchHelper: ItemTouchHelper? = null
+
+    /** RecyclerView this callback is attached to; used by [resetSwipe]. */
+    internal var recyclerView: RecyclerView? = null
+
+    /** True while an item is being dragged or swiped. */
+    private var isActionRunning = false
+
     override fun isLongPressDragEnabled(): Boolean {
         return longPressDragEnabled
     }
@@ -38,6 +60,7 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
         recyclerView: RecyclerView,
         viewHolder: RecyclerView.ViewHolder
     ): Int {
+        this.recyclerView = recyclerView
         val layoutManager = recyclerView.layoutManager
         var dragFlags: Int
         var swipeFlags: Int
@@ -145,31 +168,64 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
     fun resetSwipe(viewHolder: RecyclerView.ViewHolder, animate: Boolean = true) {
         val viewHolderCallback = viewHolder as? ViewHolderCallback ?: return
         val frontView = viewHolderCallback.getFrontView()
+        val fromX = frontView.translationX
+        val fromY = frontView.translationY
 
-        if (animate) {
-            frontView.animate().cancel()
+        // Skip the leftover dismiss animation while restoring (see resetSwipeHolders).
+        resetSwipeHolders.add(viewHolder)
+        // Drop the finished swipe animation kept by ItemTouchHelper. Otherwise it keeps
+        // translating the item off-screen on every draw and a touch on the item restarts a swipe.
+        val purged = purgeFinishedSwipe()
+
+        frontView.animate().cancel()
+        if (animate && (fromX != 0f || fromY != 0f)) {
+            frontView.translationX = fromX
+            frontView.translationY = fromY
             frontView.animate()
                 .translationX(0f)
                 .translationY(0f)
                 .setDuration(SWIPE_DURATION)
                 .withEndAction {
-                    viewHolder.itemView.alpha = ALPHA_FULL
-                    getDefaultUIUtil().clearView(frontView)
-                    setLayoutVisibility(viewHolderCallback, 0)
+                    finishReset(viewHolder, viewHolderCallback, frontView)
+                    if (!purged) purgeFinishedSwipe()
                 }
                 .start()
         } else {
-            frontView.animate().cancel()
-            viewHolder.itemView.alpha = ALPHA_FULL
-            getDefaultUIUtil().clearView(frontView)
-            setLayoutVisibility(viewHolderCallback, 0)
+            finishReset(viewHolder, viewHolderCallback, frontView)
+            if (!purged) purgeFinishedSwipe()
         }
     }
 
+    private fun finishReset(
+        viewHolder: RecyclerView.ViewHolder,
+        viewHolderCallback: ViewHolderCallback,
+        frontView: View
+    ) {
+        viewHolder.itemView.alpha = ALPHA_FULL
+        frontView.translationX = 0f
+        frontView.translationY = 0f
+        getDefaultUIUtil().clearView(frontView)
+        setLayoutVisibility(viewHolderCallback, 0)
+    }
+
+    private fun purgeFinishedSwipe(): Boolean {
+        if (isActionRunning) return false
+        val helper = itemTouchHelper ?: return false
+        val rv = recyclerView ?: return false
+        if (!rv.isAttachedToWindow || rv.isComputingLayout) return false
+        helper.attachToRecyclerView(null)
+        helper.attachToRecyclerView(rv)
+        return true
+    }
+
     override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
+        isActionRunning = actionState != ItemTouchHelper.ACTION_STATE_IDLE
         adapterCallBack.onActionStateChanged(viewHolder, actionState)
         // We only want the active item to change
         if (actionState != ItemTouchHelper.ACTION_STATE_IDLE) {
+            // A new gesture starts on this holder: its old swipe animation was dropped by
+            // ItemTouchHelper, so it can be drawn normally again.
+            viewHolder?.let { resetSwipeHolders.remove(it) }
             if (viewHolder is ViewHolderCallback) {
                 // Let the ViewHolder to know that this item is swiping or dragging
                 val viewHolderCallback = viewHolder as ViewHolderCallback
@@ -188,6 +244,7 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
     }
 
     override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+        resetSwipeHolders.remove(viewHolder)
         viewHolder.itemView.alpha = ALPHA_FULL
         if (viewHolder is ViewHolderCallback) {
             // Tell the view holder it's time to restore the idle state
@@ -209,6 +266,9 @@ open class ItemTouchHelperCallback(val adapterCallBack: AdapterCallback) :
         isCurrentlyActive: Boolean
     ) {
         if (actionState == ItemTouchHelper.ACTION_STATE_SWIPE && viewHolder is ViewHolderCallback) {
+            // ItemTouchHelper keeps replaying the finished (dismissed) swipe animation even after
+            // resetSwipe(): skip it, otherwise the item is translated off-screen again.
+            if (!isCurrentlyActive && resetSwipeHolders.contains(viewHolder)) return
 
             // Update visibility for RearViews - Convert to custom VH
             val viewHolderCallback = viewHolder as ViewHolderCallback

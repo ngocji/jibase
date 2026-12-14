@@ -4386,7 +4386,9 @@ open class FlexibleAdapter<T : IFlexible<*>>(
                 Log.d("Initialized default ItemTouchHelperCallback", TAG)
             }
             mItemTouchHelperCallback?.also {
+                it.recyclerView = mRecyclerView
                 mItemTouchHelper = ItemTouchHelper(it)
+                it.itemTouchHelper = mItemTouchHelper
                 mItemTouchHelper?.attachToRecyclerView(mRecyclerView)
             }
         }
